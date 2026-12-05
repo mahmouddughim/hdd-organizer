@@ -1,5 +1,6 @@
-﻿# Remove folders left completely empty after organizing. Files are never touched:
-# a folder with even one file (desktop.ini included) is kept. Undo recreates folders it needs.
+﻿# Remove top-level folders (directly in the chosen place) that hold no file at any depth.
+# A folder with even one file (desktop.ini included) is left exactly as it is, empty subfolders
+# and all. Files are never touched. Undo recreates folders it needs.
 $ErrorActionPreference = 'Stop'
 
 Write-Host ''
@@ -24,29 +25,42 @@ $skipAtRoot = @('$RECYCLE.BIN', 'System Volume Information', 'Organized', 'FOUND
 $empty = New-Object System.Collections.Generic.List[string]
 $guard = [System.IO.FileAttributes]::ReparsePoint -bor [System.IO.FileAttributes]::System
 
-# Returns $true when $dir holds no files at any depth; adds empty folders children-first.
-function Find-Empty([string] $dir) {
+# Returns $true when $dir holds no files at any depth; adds its subfolders to $list children-first.
+function Find-Empty([string] $dir, $list) {
     try {
         $files = [System.IO.Directory]::GetFiles($dir)
         $subs = [System.IO.Directory]::GetDirectories($dir)
     } catch { return $false }
-    $allEmpty = $true
+    if ($files.Count -gt 0) { return $false }
     foreach ($s in $subs) {
-        if ($dir -eq $target -and $skipAtRoot -contains [System.IO.Path]::GetFileName($s)) { $allEmpty = $false; continue }
-        try { $attr = [System.IO.File]::GetAttributes($s) } catch { $allEmpty = $false; continue }   # unreadable: keep
-        if ($attr -band $guard) { $allEmpty = $false; continue }
-        if (Find-Empty $s) { $empty.Add($s) } else { $allEmpty = $false }
+        try { $attr = [System.IO.File]::GetAttributes($s) } catch { return $false }   # unreadable: keep
+        if ($attr -band $guard) { return $false }
+        if (-not (Find-Empty $s $list)) { return $false }
+        $list.Add($s)
     }
-    return ($files.Count -eq 0 -and $allEmpty)
+    return $true
 }
 
-Write-Host 'أبحث عن المجلدات الفارغة...'
-Find-Empty $target | Out-Null
+Write-Host 'أبحث عن المجلدات الفارغة تمامًا في أول المسار فقط...'
+# Only the folders directly in $target are candidates.
+$topCount = 0
+foreach ($top in [System.IO.Directory]::GetDirectories($target)) {
+    if ($skipAtRoot -contains [System.IO.Path]::GetFileName($top)) { continue }
+    try { if ([System.IO.File]::GetAttributes($top) -band $guard) { continue } } catch { continue }
+    $inner = New-Object System.Collections.Generic.List[string]
+    if (Find-Empty $top $inner) {
+        $empty.AddRange($inner)
+        $empty.Add($top)
+        $topCount++
+    }
+}
+
 if ($empty.Count -eq 0) {
     Write-Host 'لا توجد مجلدات فارغة. كل شيء نظيف!' -ForegroundColor Green
     exit 0
 }
-Write-Host "وجدت $($empty.Count) مجلدًا فارغًا تمامًا (لا يوجد داخلها أي ملف)."
+Write-Host "وجدت $topCount مجلدًا في أول المسار فارغًا تمامًا (لا يوجد أي ملف داخله ولا داخل مجلداته)."
+Write-Host 'المجلدات التي فيها ملف واحد على الأقل لن ألمسها أبدًا، ولا المجلدات الفارغة داخلها.'
 $ok = (Read-Host 'اكتب YES لحذف هذه المجلدات الفارغة فقط').Trim()
 if ($ok -cne 'YES') {
     Write-Host 'ألغيت. لم أحذف شيئًا.' -ForegroundColor Green
@@ -56,4 +70,4 @@ $removed = 0; $failed = 0
 foreach ($d in $empty) {
     try { [System.IO.Directory]::Delete($d, $false); $removed++ } catch { $failed++ }   # $false: refuses non-empty
 }
-Write-Host "حذفت $removed مجلدًا فارغًا. لم أستطع حذف: $failed" -ForegroundColor Green
+Write-Host "حذفت $topCount مجلدًا فارغًا (مع $($removed - $topCount) مجلدًا فارغًا داخلها). لم أستطع حذف: $failed" -ForegroundColor Green
