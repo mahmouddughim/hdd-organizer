@@ -68,6 +68,13 @@ if ($ok -cne 'YES') {
 }
 $removed = 0; $failed = 0
 foreach ($d in $empty) {
-    try { [System.IO.Directory]::Delete($d, $false); $removed++ } catch { $failed++ }   # $false: refuses non-empty
+    try {
+        # Windows refuses to delete a read-only folder even when empty; clear the flag first.
+        $attr = [System.IO.File]::GetAttributes($d)
+        if ($attr -band [System.IO.FileAttributes]::ReadOnly) {
+            [System.IO.File]::SetAttributes($d, $attr -band -bnot [System.IO.FileAttributes]::ReadOnly)
+        }
+        [System.IO.Directory]::Delete($d, $false); $removed++   # $false: refuses non-empty
+    } catch { $failed++ }
 }
 Write-Host "حذفت $topCount مجلدًا فارغًا (مع $($removed - $topCount) مجلدًا فارغًا داخلها). لم أستطع حذف: $failed" -ForegroundColor Green
