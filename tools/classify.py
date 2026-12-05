@@ -16,6 +16,8 @@ import sys
 import time
 from collections import Counter
 
+from sniff import needs_sniff, sniff_ext
+
 MODEL, PRETRAINED = "ViT-B-16", "laion2b_s34b_b88k"
 
 if "--download" not in sys.argv:
@@ -109,9 +111,15 @@ def find_photos(root):
         if os.path.normcase(dirpath) == os.path.normcase(root):
             dirnames[:] = [d for d in dirnames if d.lower() not in SKIP_DIRS]
         for name in filenames:
+            path = os.path.join(dirpath, name)
             ext = os.path.splitext(name)[1].lower()
+            if not ext:   # a photo saved without an extension: tell it by its first bytes
+                try:
+                    ext = sniff_ext(path) if needs_sniff(name, os.path.getsize(path)) else ""
+                except OSError:
+                    ext = ""
             if ext in CLIP_EXTS or ext in LABEL_BY_EXT:
-                yield os.path.join(dirpath, name), ext
+                yield path, ext
 
 
 def main():

@@ -10,7 +10,8 @@ Rules, checked from the top of the tree down; the first that matches wins:
                the video/photo they belong to.
 Generic folders (Downloads, DCIM, New folder, 2021, ...) are never kept whole.
 
-Never opens files. Console output is counts only; names go only to CSVs on the drive.
+Never opens files, except the first bytes of a file with no extension, to tell its type and
+give it the right one (a photo saved as "IMG_1234" becomes "IMG_1234.jpg"). Console output is counts only; names go only to CSVs on the drive.
 
     python plan.py --root E:\\                     # plan: writes plan.csv + review-folders.csv
     python plan.py --root E:\\ --review            # re-plan using your edits in review-folders.csv
@@ -25,6 +26,8 @@ import shutil
 import stat
 import time
 from collections import Counter
+
+from sniff import needs_sniff, sniff_ext
 
 CATEGORIES = {
     "Images": "jpg jpeg png gif bmp tif tiff webp heic heif raw cr2 cr3 nef arw dng orf rw2 psd svg ico",
@@ -121,6 +124,8 @@ def scan(root):
                     if e.name.lower() in SKIP_FILES or (st.st_file_attributes & HIDDEN_SYSTEM) == HIDDEN_SYSTEM:
                         continue
                     ext = os.path.splitext(e.name)[1].lower()
+                    if needs_sniff(e.name, st.st_size):
+                        ext = sniff_ext(e.path)
                     d.files.append((e.name, ext, st.st_size, st.st_mtime))
                     d.dll |= ext == ".dll"
                     d.exe |= ext == ".exe"
@@ -326,6 +331,8 @@ def execute(root, plan_path, undo_dir):
                     target = unique(os.path.join(dest_root, row["Destination"]))
                 else:
                     folder, name = os.path.join(dest_root, row["Destination"]), os.path.basename(src)
+                    if needs_sniff(name, os.path.getsize(src)):
+                        name += sniff_ext(src)   # same check the plan used to pick the folder
                     if row["Rule"] == "Companion":   # a renamed "video (1).mp4" keeps "video (1).srt"
                         for old, new in renamed.get(os.path.normcase(folder), ()):
                             if name.startswith(old + ".") or name.startswith(old + "_"):
