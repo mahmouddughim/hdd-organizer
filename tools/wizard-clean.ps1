@@ -17,6 +17,9 @@ if (Test-Path (Join-Path $target 'Windows\System32')) {
     exit 1
 }
 
+# The \\?\ form keeps names Windows would otherwise trim, such as a folder ending in a dot or space.
+$target = '\\?\' + $target
+
 $skipAtRoot = @('$RECYCLE.BIN', 'System Volume Information', 'Organized', 'FOUND.000')
 $empty = New-Object System.Collections.Generic.List[string]
 $guard = [System.IO.FileAttributes]::ReparsePoint -bor [System.IO.FileAttributes]::System
@@ -30,7 +33,8 @@ function Find-Empty([string] $dir) {
     $allEmpty = $true
     foreach ($s in $subs) {
         if ($dir -eq $target -and $skipAtRoot -contains [System.IO.Path]::GetFileName($s)) { $allEmpty = $false; continue }
-        if ([System.IO.File]::GetAttributes($s) -band $guard) { $allEmpty = $false; continue }
+        try { $attr = [System.IO.File]::GetAttributes($s) } catch { $allEmpty = $false; continue }   # unreadable: keep
+        if ($attr -band $guard) { $allEmpty = $false; continue }
         if (Find-Empty $s) { $empty.Add($s) } else { $allEmpty = $false }
     }
     return ($files.Count -eq 0 -and $allEmpty)
