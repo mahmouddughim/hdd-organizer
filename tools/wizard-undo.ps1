@@ -7,6 +7,10 @@ Write-Host ''
 $target = (Read-Host 'اكتب حرف القرص أو مسار المجلد الذي رتّبته سابقًا').Trim().Trim('"')
 if ($target -match '^[A-Za-z]:?$') { $target = $target.Substring(0, 1).ToUpper() + ':\' }
 $undoDir = Join-Path $target 'Organized\_undo'
+if (-not (Test-Path -LiteralPath $undoDir)) {
+    # A folder whose files were added to the drive's existing Organized: its logs live there.
+    $undoDir = Join-Path ([System.IO.Path]::GetPathRoot($target)) 'Organized\_undo'
+}
 $logs = @(Get-ChildItem -LiteralPath $undoDir -Filter 'move-log-*.csv' -ErrorAction SilentlyContinue |
           Sort-Object LastWriteTime -Descending)
 if ($logs.Count -eq 0) {

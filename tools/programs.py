@@ -83,8 +83,8 @@ def main_exe(folder):
     return best[1] if best else None
 
 
-def inventory(root, out_csv):
-    plan_path = os.path.join(root, "Organized", "_plan", "plan.csv")
+def inventory(org, out_csv):
+    plan_path = os.path.join(org, "_plan", "plan.csv")
     items = []   # (name, kind, program path or folder, exe to read metadata from)
     with open(plan_path, encoding="utf-8-sig", newline="") as f:
         for r in csv.DictReader(f):
@@ -95,7 +95,7 @@ def inventory(root, out_csv):
                 items.append((os.path.basename(r["Source"]), "installer", r["Source"], r["Source"]))
     meta = metadata([i[3] for i in items if i[3]], os.path.dirname(os.path.abspath(out_csv)))
     # Full paths stay on the drive; the inventory itself only carries an Id per program.
-    paths_csv = os.path.join(root, "Organized", "_programs", "inventory-paths.csv")
+    paths_csv = os.path.join(org, "_programs", "inventory-paths.csv")
     os.makedirs(os.path.dirname(paths_csv), exist_ok=True)
     with open(paths_csv, "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
@@ -159,17 +159,17 @@ def safe(text):
     return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", text).strip()[:60]
 
 
-def write_pages(root, inv_csv, desc_json):
+def write_pages(org, inv_csv, desc_json):
     desc = {}
     if desc_json and os.path.exists(desc_json):
         with open(desc_json, encoding="utf-8") as f:
             desc = json.load(f)
     with open(inv_csv, encoding="utf-8-sig", newline="") as f:
         inv = {r["Id"]: r for r in csv.DictReader(f)}
-    with open(os.path.join(root, "Organized", "_programs", "inventory-paths.csv"), encoding="utf-8-sig", newline="") as f:
+    with open(os.path.join(org, "_programs", "inventory-paths.csv"), encoding="utf-8-sig", newline="") as f:
         source = {r["Id"]: r["Source"] for r in csv.DictReader(f)}
     # Where did each program end up? Read it from the newest undo log.
-    undo_dir = os.path.join(root, "Organized", "_undo")
+    undo_dir = os.path.join(org, "_undo")
     log = max((os.path.join(undo_dir, n) for n in os.listdir(undo_dir) if n.startswith("move-log-")), key=os.path.getmtime)
     with open(log, encoding="utf-8-sig", newline="") as f:
         final = {r["Source"]: r["Destination"] for r in csv.DictReader(f)}
@@ -211,12 +211,13 @@ def main():
     ap.add_argument("--inventory")
     ap.add_argument("--write")
     ap.add_argument("--inv", help="inventory CSV to use with --write")
+    ap.add_argument("--dest", help="the Organized folder to put results in (default: <root>\\Organized); may already exist")
     args = ap.parse_args()
-    root = os.path.abspath(args.root)
+    org = os.path.abspath(args.dest) if args.dest else os.path.join(os.path.abspath(args.root), "Organized")
     if args.inventory:
-        inventory(root, args.inventory)
+        inventory(org, args.inventory)
     elif args.write:
-        write_pages(root, args.inv, args.write)
+        write_pages(org, args.inv, args.write)
 
 
 if __name__ == "__main__":

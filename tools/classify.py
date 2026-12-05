@@ -106,8 +106,9 @@ class Photos(torch.utils.data.Dataset):
             return torch.zeros(3, 224, 224), i, "Unreadable"
 
 
-def find_photos(root):
+def find_photos(root, org):
     for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if os.path.normcase(os.path.join(dirpath, d)) != os.path.normcase(org)]
         if os.path.normcase(dirpath) == os.path.normcase(root):
             dirnames[:] = [d for d in dirnames if d.lower() not in SKIP_DIRS]
         for name in filenames:
@@ -126,6 +127,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root")
     ap.add_argument("--out", help="labels CSV (default: <root>\\Organized\\_labels\\photo-labels.csv)")
+    ap.add_argument("--dest", help="the Organized folder to put results in (default: <root>\\Organized); may already exist")
     ap.add_argument("--limit", type=int, default=0, help="only process this many new photos (trial run)")
     ap.add_argument("--download", action="store_true", help="download the model once, then exit")
     args = ap.parse_args()
@@ -136,7 +138,8 @@ def main():
         return
 
     root = os.path.abspath(args.root)
-    out = args.out or os.path.join(root, "Organized", "_labels", "photo-labels.csv")
+    org = os.path.abspath(args.dest) if args.dest else os.path.join(root, "Organized")
+    out = args.out or os.path.join(org, "_labels", "photo-labels.csv")
     os.makedirs(os.path.dirname(out), exist_ok=True)
 
     done = set()
@@ -151,7 +154,7 @@ def main():
         writer = csv.writer(f)
         if new_file:
             writer.writerow(["Path", "Label", "Confidence"])
-        for path, ext in find_photos(root):
+        for path, ext in find_photos(root, org):
             if path in done:
                 continue
             if ext in LABEL_BY_EXT:

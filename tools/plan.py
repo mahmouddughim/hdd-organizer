@@ -17,6 +17,7 @@ give it the right one (a photo saved as "IMG_1234" becomes "IMG_1234.jpg"). Cons
     python plan.py --root E:\\ --review            # re-plan using your edits in review-folders.csv
                                                   # (Action: whole / split / skip / inside)
     python plan.py --root E:\\ --execute           # move according to plan.csv, write undo log
+    python plan.py --root E:\\New --dest E:\\Organized   # sort one folder into an existing Organized
 """
 import argparse
 import csv
@@ -95,7 +96,7 @@ class Dir:
         self.dll = self.exe = self.git = self.exe_below = self.unreadable = False
 
 
-def scan(root):
+def scan(root, skip=()):
     """Read the folder tree (names, sizes, dates only) and total up every subtree."""
     dirs, stack = {}, [root]
     while stack:
@@ -113,6 +114,8 @@ def scan(root):
                     if attrs & (stat.FILE_ATTRIBUTE_REPARSE_POINT | stat.FILE_ATTRIBUTE_SYSTEM):
                         continue
                     if path == root and e.name.lower() in SKIP_AT_ROOT:
+                        continue
+                    if os.path.normcase(e.path) in skip:   # the Organized folder results go into
                         continue
                     if e.name.lower() == ".git":
                         d.git = True
@@ -236,8 +239,8 @@ def plan_files(path, d, labels):
     return [tuple(r) for r in out]
 
 
-def make_plan(root, labels, overrides):
-    dirs = scan(root)
+def make_plan(root, labels, overrides, org):
+    dirs = scan(root, {os.path.normcase(org)})
     entries, review, counts = [], [], Counter()
     skipped_dirs = 0
 
@@ -306,14 +309,14 @@ def unique(path):
     return f"{base} ({i}){ext}"
 
 
-def execute(root, plan_path, undo_dir):
+def execute(org, plan_path, undo_dir):
     os.makedirs(undo_dir, exist_ok=True)
     # Keep the undo tool on the drive itself, so it can be undone from any computer.
     shutil.copy2(os.path.join(os.path.dirname(os.path.abspath(__file__)), "undo.ps1"), undo_dir)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     log_path = os.path.join(undo_dir, f"move-log-{stamp}.csv")
     err_path = os.path.join(undo_dir, f"errors-{stamp}.txt")
-    dest_root = os.path.join(root, "Organized")
+    dest_root = org
     moved, errors, missing = Counter(), 0, 0
     renamed = {}   # folder -> [(old stem, new stem)] for files that got a " (n)" suffix
     with open(plan_path, encoding="utf-8-sig", newline="") as f:
@@ -363,23 +366,25 @@ def main():
     ap.add_argument("--review", action="store_true", help="apply your edits from review-folders.csv")
     ap.add_argument("--choices", help="review-choices.csv saved from review.html (default: newest in Downloads)")
     ap.add_argument("--execute", action="store_true", help="move according to the existing plan.csv")
+    ap.add_argument("--dest", help="the Organized folder to put results in (default: <root>\\Organized); may already exist")
     args = ap.parse_args()
 
     root = os.path.abspath(args.root)
     if not root.endswith(os.sep):
         root += os.sep
     root = os.path.normpath(root) if len(root) > 3 else root
-    plan_dir = os.path.join(root, "Organized", "_plan")
+    org = os.path.abspath(args.dest) if args.dest else os.path.join(root, "Organized")
+    plan_dir = os.path.join(org, "_plan")
     plan_path = os.path.join(plan_dir, "plan.csv")
     review_path = os.path.join(plan_dir, "review-folders.csv")
     sep = list_separator()
 
     if args.execute:
-        execute(root, plan_path, os.path.join(root, "Organized", "_undo"))
+        execute(org, plan_path, os.path.join(org, "_undo"))
         return
 
     labels = {}
-    labels_path = os.path.join(root, "Organized", "_labels", "photo-labels.csv")
+    labels_path = os.path.join(org, "_labels", "photo-labels.csv")
     if os.path.exists(labels_path):
         with open(labels_path, encoding="utf-8", newline="") as f:
             labels = {r["Path"]: r["Label"] for r in csv.DictReader(f)}
@@ -406,7 +411,7 @@ def main():
         if saved:
             print(f"Using your choices from: {max(saved, key=os.path.getmtime)}")
 
-    entries, review, counts, skipped = make_plan(root, labels, overrides)
+    entries, review, counts, skipped = make_plan(root, labels, overrides, org)
     os.makedirs(plan_dir, exist_ok=True)
     with open(plan_path, "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)

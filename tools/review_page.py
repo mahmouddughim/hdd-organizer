@@ -91,9 +91,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", required=True)
     ap.add_argument("--no-open", action="store_true")
+    ap.add_argument("--dest", help="the Organized folder to put results in (default: <root>\\Organized); may already exist")
     args = ap.parse_args()
     root = os.path.abspath(args.root)
-    plan_dir = os.path.join(root, "Organized", "_plan")
+    org = os.path.abspath(args.dest) if args.dest else os.path.join(root, "Organized")
+    plan_dir = os.path.join(org, "_plan")
     with open(os.path.join(plan_dir, "review-folders.csv"), encoding="utf-8-sig", newline="") as f:
         rows = [{"folder": r["Folder"], "rule": r["Rule"], "files": int(r["Files"]), "mb": int(r["SizeMB"]),
                  "dest": r["Destination"], "action": r["Action"], "initial": r["Action"]}
