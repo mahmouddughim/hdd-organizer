@@ -12,6 +12,15 @@ $errPath = [System.IO.Path]::ChangeExtension($Log, '.undo-errors.txt')
 $err = New-Object System.IO.StreamWriter($errPath, $false, [System.Text.Encoding]::UTF8)
 
 foreach ($e in $entries) {
+    if ($e.Kind -eq 'copy') {
+        # A copy made for a group photo (5-Find-People): delete it only while the original still exists.
+        if ([System.IO.File]::Exists($e.Destination) -and [System.IO.File]::Exists($e.Source) -and
+            (Get-Item -LiteralPath $e.Destination).Length -eq (Get-Item -LiteralPath $e.Source).Length) {
+            try { [System.IO.File]::Delete($e.Destination); $restored++ }
+            catch { $errors++; $err.WriteLine("$($e.Destination)`t$($_.Exception.Message)") }
+        } else { $skipped++ }
+        continue
+    }
     $isDir = [System.IO.Directory]::Exists($e.Destination)
     $sourceTaken = [System.IO.File]::Exists($e.Source) -or [System.IO.Directory]::Exists($e.Source)
     if (-not ($isDir -or [System.IO.File]::Exists($e.Destination)) -or $sourceTaken) { $skipped++; continue }
