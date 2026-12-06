@@ -13,6 +13,7 @@ The console prints counts only, never file names.
 """
 import argparse
 import csv
+import hashlib
 import html
 import io
 import queue
@@ -405,8 +406,9 @@ input,button{font:inherit;color:var(--ink);background:var(--card);border:1px sol
 <p>كل بطاقة مجموعة وجوه متشابهة. اكتب اسم الشخص للبطاقات التي تريدها فقط، واترك الباقي فارغًا.</p>
 <p>إذا كان في البطاقة وجه لشخص آخر فاضغط عليه ليُستبعد (يظهر بإطار أحمر). إذا تكرر الشخص في أكثر من بطاقة فاكتب الاسم نفسه فيها.</p>
 <p>الأسماء المكتوبة مسبقًا اقتراحات من مرات سابقة: امسحها إذا كانت خاطئة.</p>
+<p>كل ما تكتبه يُحفظ تلقائيًا في هذا المتصفح: إذا أغلقت الصفحة وفتحتها لاحقًا تجده كما تركته. لكن في النهاية اضغط «حفظ الأسماء» لتصل الأسماء إلى الأداة.</p>
 <p>هذه الصفحة تعمل على جهازك فقط ولا ترسل شيئًا إلى أي مكان.</p>
-<p><span id="count"></span> <span id="saved" class="done"></span></p>
+<p><span id="count"></span> <span id="auto" class="muted"></span> <span id="saved" class="done"></span></p>
 <datalist id="names"></datalist>
 <div id="list"></div>
 <button class="save" id="save">حفظ الأسماء</button>
@@ -416,6 +418,12 @@ const GROUPS = __GROUPS__;
 let KNOWN = __KNOWN__;
 const list = document.getElementById("list"), dl = document.getElementById("names");
 const no = new Set();
+// Autosave: names and rejected faces stay in this browser until the same groups are shown again.
+const KEY = "hdd-faces-__KEY__";
+try { const st = JSON.parse(localStorage.getItem(KEY) || "null");
+  if (st) { st.names.forEach((n, i) => { if (GROUPS[i]) GROUPS[i].name = n; }); st.no.forEach(f => no.add(f)); } } catch (e) {}
+function keep() { try { localStorage.setItem(KEY, JSON.stringify({names: GROUPS.map(g => g.name), no: [...no]}));
+  document.getElementById("auto").textContent = "✓ محفوظ تلقائيًا"; } catch (e) {} }
 function names() { const s = new Set(KNOWN); GROUPS.forEach(g => { if (g.name.trim()) s.add(g.name.trim()); });
   dl.innerHTML = ""; [...s].sort().forEach(n => { const o = document.createElement("option"); o.value = n; dl.appendChild(o); }); }
 function img(fid) { const i = document.createElement("img"); i.loading = "lazy"; i.src = "thumbs/" + Math.floor(fid / 1000) + "/" + fid + ".jpg";
@@ -428,7 +436,8 @@ GROUPS.forEach((g, gi) => {
     <span class="muted">${g.faces.length.toLocaleString()} وجه</span></div><div class="grid"></div>`;
   const inp = c.querySelector("input"), grid = c.querySelector(".grid");
   inp.value = g.name;
-  inp.addEventListener("change", () => { g.name = inp.value.trim(); c.className = "card" + (g.name ? " named" : ""); names(); });
+  inp.addEventListener("input", () => { g.name = inp.value.trim(); c.className = "card" + (g.name ? " named" : ""); keep(); });
+  inp.addEventListener("change", names);
   g.faces.slice(0, __SHOW__).forEach(f => grid.appendChild(img(f)));
   if (g.faces.length > __SHOW__) {
     const b = document.createElement("button"); b.textContent = "عرض كل الوجوه (" + Math.min(g.faces.length, __SHOW_ALL__) + ")";
@@ -438,7 +447,7 @@ GROUPS.forEach((g, gi) => {
   list.appendChild(c);
 });
 list.addEventListener("click", e => { const f = e.target.dataset && e.target.dataset.f; if (f === undefined) return;
-  const n = Number(f); if (no.has(n)) { no.delete(n); e.target.className = ""; } else { no.add(n); e.target.className = "no"; } });
+  const n = Number(f); if (no.has(n)) { no.delete(n); e.target.className = ""; } else { no.add(n); e.target.className = "no"; } keep(); });
 document.getElementById("count").textContent = GROUPS.length + " مجموعة";
 names();
 document.getElementById("save").addEventListener("click", () => {
@@ -474,7 +483,8 @@ def page(org, open_it=True):
         out.append({"name": name, "faces": g})
     with open(os.path.join(db.dir, "groups.json"), "w", encoding="utf-8") as f:
         json.dump([g["faces"] for g in out], f)
-    html_page = (PAGE.replace("__GROUPS__", json.dumps(out, ensure_ascii=False).replace("</", "<\\/"))
+    key = hashlib.sha1(json.dumps([g["faces"] for g in out]).encode()).hexdigest()[:16]   # same groups -> same autosave
+    html_page = (PAGE.replace("__KEY__", key).replace("__GROUPS__", json.dumps(out, ensure_ascii=False).replace("</", "<\\/"))
                      .replace("__KNOWN__", json.dumps(sorted(people), ensure_ascii=False).replace("</", "<\\/"))
                      .replace("__SHOW_ALL__", str(SHOW_ALL)).replace("__SHOW__", str(SHOW)))
     path = os.path.join(db.dir, "names.html")

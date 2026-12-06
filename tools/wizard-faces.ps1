@@ -43,7 +43,9 @@ Write-Host '      اكتب اسم كل شخص تريده، واضغط على أ�
 $opened = Get-Date
 & $VPy -W ignore $facesPy --page --dest $organized
 if ($LASTEXITCODE -ne 0) { throw 'فشل تجهيز الصفحة.' }
-Read-Host 'بعد الحفظ ارجع هنا واضغط Enter'
+Write-Host '      ما تكتبه يُحفظ تلقائيًا. إذا أغلقت الصفحة فافتحها من جديد من هنا:'
+Write-Host "      $(Join-Path $organized '_faces\names.html')"
+Read-Host 'بعد الضغط على «حفظ الأسماء» ارجع هنا واضغط Enter'
 $downloads = Join-Path $env:USERPROFILE 'Downloads'
 $saved = Get-ChildItem -LiteralPath $downloads -Filter 'face-names*.csv' -ErrorAction SilentlyContinue |
          Where-Object LastWriteTime -gt $opened | Sort-Object LastWriteTime -Descending | Select-Object -First 1
