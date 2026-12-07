@@ -49,14 +49,13 @@ ORG_INTERNAL = ("_faces", "_undo", "_plan", "_labels", "_programs")
 MAX_SIDE = 1280     # photos are analysed at this size; enough for faces, fast to decode
 MIN_FACE = 48       # px at that size: smaller faces are strangers in the background
 MIN_SCORE = 0.85    # face-finder confidence
-SAME = 0.45         # fingerprint similarity to join a group on the naming page
-MERGE = 0.55        # two groups this similar are joined
+SAME = 0.46         # average similarity needed to join a face to a group, or two groups together
 MATCH = 0.42        # similarity to a named person's faces to count as that person
 MARGIN = 0.06       # ...and this much more than to the next person
 MIN_GROUP = 4       # smaller groups are not shown on the page
-MAX_GROUPS = 300
-SHOW = 48           # faces shown per group before "show all"
-SHOW_ALL = 600
+SHOW = 48           # faces shown per group at first
+MORE = 300          # faces added by each "show more"
+BATCH = 50          # groups added by each "more groups"
 
 
 def say(msg):
@@ -301,44 +300,53 @@ def live_faces(db):
 
 
 def group(E, ids):
-    """Greedy grouping by similarity to each group's average, then join near-identical groups."""
+    """Average-linkage grouping: a face joins a group, and two groups merge, only when the AVERAGE
+    similarity between their members reaches SAME. Comparing with a group's normalised centre
+    instead lets one big group drift into an "average face" that swallows everybody."""
     n = len(ids)
-    cap = max(16, n)
-    sums = np.zeros((cap, E.shape[1]), np.float32)
-    cents = np.zeros_like(sums)
-    labels = np.full(n, -1, np.int64)
+    sums = np.zeros((n, E.shape[1]), np.float32)
+    cnt = np.zeros(n, np.float32)
+    lab = np.empty(n, np.int64)
     k = 0
     for i in range(n):
         v = E[ids[i]]
         if k:
-            sims = cents[:k] @ v
+            sims = (sums[:k] @ v) / cnt[:k]
             j = int(sims.argmax())
             if sims[j] >= SAME:
-                labels[i] = j
+                lab[i] = j
                 sums[j] += v
-                cents[j] = sums[j] / (np.linalg.norm(sums[j]) + 1e-9)
+                cnt[j] += 1
                 continue
-        labels[i] = k
+        lab[i] = k
         sums[k] = v
-        cents[k] = v
+        cnt[k] = 1
         k += 1
-    parent = list(range(k))
-
-    def find(a):
-        while parent[a] != a:
-            parent[a] = parent[parent[a]]
-            a = parent[a]
-        return a
-    counts = np.bincount(labels, minlength=k)
-    big = np.where(counts >= 2)[0]
-    if len(big) > 1:
-        sim = cents[big] @ cents[big].T
-        a, b = np.where(np.triu(sim, 1) >= MERGE)
-        for x, y in zip(a, b):
-            parent[find(big[x])] = find(big[y])
+    parent = np.arange(k)
+    alive = np.arange(k)
+    while len(alive) > 1:   # merge every pair of groups that are each other's closest, until none is left
+        M = sums[alive] / cnt[alive, None]
+        here = np.arange(len(alive))
+        best = np.zeros(len(alive), np.int64)
+        val = np.zeros(len(alive), np.float32)
+        for c in range(0, len(alive), 2000):
+            A = M[c:c + 2000] @ M.T
+            A[np.arange(len(A)), np.arange(c, c + len(A))] = -1
+            best[c:c + len(A)] = A.argmax(axis=1)
+            val[c:c + len(A)] = A.max(axis=1)
+        a = np.where((val >= SAME) & (best[best] == here) & (best > here))[0]
+        if not len(a):
+            break
+        x, y = alive[a], alive[best[a]]
+        sums[x] += sums[y]
+        cnt[x] += cnt[y]
+        parent[y] = x
+        alive = alive[~np.isin(alive, y)]
+    while k and (parent[parent] != parent).any():
+        parent = parent[parent]
     groups = {}
-    for i, l in enumerate(labels):
-        groups.setdefault(find(l), []).append(int(ids[i]))
+    for i in range(n):
+        groups.setdefault(int(parent[lab[i]]), []).append(int(ids[i]))
     return sorted(groups.values(), key=len, reverse=True)
 
 
@@ -404,25 +412,38 @@ input,button{font:inherit;color:var(--ink);background:var(--card);border:1px sol
 </style></head><body><main>
 <h1>من هؤلاء؟</h1>
 <p>كل بطاقة مجموعة وجوه متشابهة. اكتب اسم الشخص للبطاقات التي تريدها فقط، واترك الباقي فارغًا.</p>
-<p>إذا كان في البطاقة وجه لشخص آخر فاضغط عليه ليُستبعد (يظهر بإطار أحمر). إذا تكرر الشخص في أكثر من بطاقة فاكتب الاسم نفسه فيها.</p>
+<p>إذا كان في البطاقة وجه لشخص آخر فاضغط عليه ليُستبعد (يظهر بإطار أحمر). لتسمية المستبعدين اضغط «انقل المستبعدين إلى بطاقة جديدة».</p>
+<p>إذا تكرر الشخص في أكثر من بطاقة فاكتب الاسم نفسه فيها. الاسم يشمل <b>كل</b> وجوه البطاقة، حتى التي لم تعرضها بعد.</p>
 <p>الأسماء المكتوبة مسبقًا اقتراحات من مرات سابقة: امسحها إذا كانت خاطئة.</p>
 <p>كل ما تكتبه يُحفظ تلقائيًا في هذا المتصفح: إذا أغلقت الصفحة وفتحتها لاحقًا تجده كما تركته. لكن في النهاية اضغط «حفظ الأسماء» لتصل الأسماء إلى الأداة.</p>
 <p>هذه الصفحة تعمل على جهازك فقط ولا ترسل شيئًا إلى أي مكان.</p>
 <p><span id="count"></span> <span id="auto" class="muted"></span> <span id="saved" class="done"></span></p>
 <datalist id="names"></datalist>
 <div id="list"></div>
+<p><button id="moregroups"></button></p>
 <button class="save" id="save">حفظ الأسماء</button>
 </main>
 <script>
 const GROUPS = __GROUPS__;
 let KNOWN = __KNOWN__;
-const list = document.getElementById("list"), dl = document.getElementById("names");
+const list = document.getElementById("list"), dl = document.getElementById("names"), moreGroups = document.getElementById("moregroups");
 const no = new Set();
-// Autosave: names and rejected faces stay in this browser until the same groups are shown again.
+const splits = [];
+GROUPS.forEach(g => { g.rej = []; });
+// Move the excluded faces of card i into a new unnamed card right after it.
+function split(i) {
+  const g = GROUPS[i], out = g.faces.filter(f => no.has(f));
+  if (!out.length || out.length === g.faces.length) return false;
+  g.faces = g.faces.filter(f => !no.has(f)); g.rej = g.rej.concat(out); out.forEach(f => no.delete(f));
+  GROUPS.splice(i + 1, 0, {name: "", faces: out, rej: []}); splits.push([i, out]);
+  return true;
+}
+// Autosave: names, excluded faces and new cards stay in this browser while the groups are the same.
 const KEY = "hdd-faces-__KEY__";
 try { const st = JSON.parse(localStorage.getItem(KEY) || "null");
-  if (st) { st.names.forEach((n, i) => { if (GROUPS[i]) GROUPS[i].name = n; }); st.no.forEach(f => no.add(f)); } } catch (e) {}
-function keep() { try { localStorage.setItem(KEY, JSON.stringify({names: GROUPS.map(g => g.name), no: [...no]}));
+  if (st) { st.splits.forEach(([i, fs]) => { fs.forEach(f => no.add(f)); split(i); });
+    st.names.forEach((n, i) => { if (GROUPS[i]) GROUPS[i].name = n; }); no.clear(); st.no.forEach(f => no.add(f)); } } catch (e) {}
+function keep() { try { localStorage.setItem(KEY, JSON.stringify({names: GROUPS.map(g => g.name), no: [...no], splits}));
   document.getElementById("auto").textContent = "✓ محفوظ تلقائيًا"; } catch (e) {} }
 function names() { const s = new Set(KNOWN); GROUPS.forEach(g => { if (g.name.trim()) s.add(g.name.trim()); });
   dl.innerHTML = ""; [...s].sort().forEach(n => { const o = document.createElement("option"); o.value = n; dl.appendChild(o); }); }
@@ -430,30 +451,52 @@ function img(fid) { const i = document.createElement("img"); i.loading = "lazy";
   i.dataset.f = fid; if (no.has(fid)) i.className = "no";
   i.onerror = () => { if (!i.dataset.r) { i.dataset.r = 1; setTimeout(() => { i.src = i.src + "?r"; }, 800); } };   // slow drive: try once more
   return i; }
-GROUPS.forEach((g, gi) => {
+let shown = 0;
+function numbers() {
+  [...list.children].forEach((c, i) => { c.querySelector("b").textContent = "مجموعة " + (i + 1); });
+  document.getElementById("count").textContent = GROUPS.length.toLocaleString() + " مجموعة، المعروض منها " + shown.toLocaleString();
+  moreGroups.hidden = shown >= GROUPS.length;
+  moreGroups.textContent = "عرض مجموعات أخرى (بقي " + (GROUPS.length - shown).toLocaleString() + ")";
+}
+function card(g) {
   const c = document.createElement("div"); c.className = "card" + (g.name ? " named" : "");
-  c.innerHTML = `<div class="head"><b>مجموعة ${gi + 1}</b><input list="names" placeholder="اسم الشخص..." size="22">
-    <span class="muted">${g.faces.length.toLocaleString()} وجه</span></div><div class="grid"></div>`;
-  const inp = c.querySelector("input"), grid = c.querySelector(".grid");
+  c.innerHTML = `<div class="head"><b></b><input list="names" placeholder="اسم الشخص..." size="22"><span class="muted"></span>
+    <button class="split">انقل المستبعدين إلى بطاقة جديدة</button></div><div class="grid"></div><button class="more"></button>`;
+  const inp = c.querySelector("input"), grid = c.querySelector(".grid"), more = c.querySelector(".more"),
+        info = c.querySelector(".muted"), sp = c.querySelector(".split");
+  let n = 0;
+  function counts() {
+    info.textContent = g.faces.length.toLocaleString() + " وجه، المعروض منها " + n.toLocaleString();
+    sp.hidden = !g.faces.some(f => no.has(f));
+    more.hidden = n >= g.faces.length;
+    more.textContent = "عرض وجوه أخرى (بقي " + (g.faces.length - n).toLocaleString() + ")";
+  }
+  function add(k) { g.faces.slice(n, n + k).forEach(f => grid.appendChild(img(f))); n = Math.min(g.faces.length, n + k); counts(); }
   inp.value = g.name;
   inp.addEventListener("input", () => { g.name = inp.value.trim(); c.className = "card" + (g.name ? " named" : ""); keep(); });
   inp.addEventListener("change", names);
-  g.faces.slice(0, __SHOW__).forEach(f => grid.appendChild(img(f)));
-  if (g.faces.length > __SHOW__) {
-    const b = document.createElement("button"); b.textContent = "عرض كل الوجوه (" + Math.min(g.faces.length, __SHOW_ALL__) + ")";
-    b.addEventListener("click", () => { g.faces.slice(__SHOW__, __SHOW_ALL__).forEach(f => grid.appendChild(img(f))); b.remove(); });
-    c.appendChild(b);
-  }
-  list.appendChild(c);
-});
-list.addEventListener("click", e => { const f = e.target.dataset && e.target.dataset.f; if (f === undefined) return;
-  const n = Number(f); if (no.has(n)) { no.delete(n); e.target.className = ""; } else { no.add(n); e.target.className = "no"; } keep(); });
-document.getElementById("count").textContent = GROUPS.length + " مجموعة";
+  more.addEventListener("click", () => add(__MORE__));
+  grid.addEventListener("click", e => { const f = e.target.dataset.f; if (f === undefined) return;
+    const x = Number(f); if (no.has(x)) { no.delete(x); e.target.className = ""; } else { no.add(x); e.target.className = "no"; }
+    counts(); keep(); });
+  sp.addEventListener("click", () => {
+    const i = [...list.children].indexOf(c);
+    if (!split(i)) return;
+    grid.innerHTML = ""; const had = n; n = 0; add(had);
+    const fresh = card(GROUPS[i + 1]); c.after(fresh); shown++; numbers(); keep();
+  });
+  add(__SHOW__);
+  return c;
+}
+function showGroups() { GROUPS.slice(shown, shown + __BATCH__).forEach(g => list.appendChild(card(g))); shown = list.children.length; numbers(); }
+moreGroups.addEventListener("click", showGroups);
+showGroups();
 names();
 document.getElementById("save").addEventListener("click", () => {
   const esc = v => '"' + String(v).replace(/"/g, '""') + '"';
-  const lines = ["Group,Name,NotThisPerson"];
-  GROUPS.forEach((g, gi) => { if (g.name.trim()) lines.push(gi + "," + esc(g.name.trim()) + "," + esc(g.faces.filter(f => no.has(f)).join(" "))); });
+  const lines = ["Name,Faces,NotThisPerson"];
+  GROUPS.forEach(g => { if (g.name.trim()) lines.push(esc(g.name.trim()) + "," + esc(g.faces.filter(f => !no.has(f)).join(" ")) +
+    "," + esc(g.rej.concat(g.faces.filter(f => no.has(f))).join(" "))); });
   const blob = new Blob(["\\ufeff" + lines.join("\\r\\n")], {type: "text/csv"});
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "face-names.csv"; a.click();
   document.getElementById("saved").textContent = "✓ حُفظت في مجلد التنزيلات (Downloads). يمكنك إغلاق الصفحة.";
@@ -470,7 +513,7 @@ def page(org, open_it=True):
     ids = np.array([i for i in live_faces(db) if int(i) not in named], np.int64)
     ids = ids[np.argsort([-db.face_area[i] for i in ids], kind="stable")] if len(ids) else ids   # big, clear faces seed the groups
     say(f"Grouping {len(ids)} faces...")
-    groups = [g for g in group(E, ids) if len(g) >= MIN_GROUP][:MAX_GROUPS] if len(ids) else []
+    groups = [g for g in group(E, ids) if len(g) >= MIN_GROUP] if len(ids) else []
     out = []
     for g in groups:
         name = ""
@@ -481,12 +524,10 @@ def page(org, open_it=True):
             if best[0] >= 0 and s1[0] >= MATCH and s1[0] - s2[0] >= MARGIN:
                 name = pn[best[0]]
         out.append({"name": name, "faces": g})
-    with open(os.path.join(db.dir, "groups.json"), "w", encoding="utf-8") as f:
-        json.dump([g["faces"] for g in out], f)
     key = hashlib.sha1(json.dumps([g["faces"] for g in out]).encode()).hexdigest()[:16]   # same groups -> same autosave
     html_page = (PAGE.replace("__KEY__", key).replace("__GROUPS__", json.dumps(out, ensure_ascii=False).replace("</", "<\\/"))
                      .replace("__KNOWN__", json.dumps(sorted(people), ensure_ascii=False).replace("</", "<\\/"))
-                     .replace("__SHOW_ALL__", str(SHOW_ALL)).replace("__SHOW__", str(SHOW)))
+                     .replace("__MORE__", str(MORE)).replace("__BATCH__", str(BATCH)).replace("__SHOW__", str(SHOW)))
     path = os.path.join(db.dir, "names.html")
     with open(path, "w", encoding="utf-8") as f:
         f.write(html_page)
@@ -501,14 +542,15 @@ def safe_name(n):
 
 
 def apply_names(org, csv_path):
-    db_dir = os.path.join(org, "_faces")
-    with open(os.path.join(db_dir, "groups.json"), encoding="utf-8") as f:
-        groups = json.load(f)
+    total = len(DB(org).emb)
     people = load_people(org)
     lower = {n.lower(): n for n in people}
     added = 0
+    csv.field_size_limit(100_000_000)   # a big group lists many thousands of faces in one cell
     with open(csv_path, encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f))
+    if rows and "Faces" not in rows[0]:
+        raise SystemExit("This names file comes from an older page. Save the names again from the new page.")
     for r in rows:
         name = safe_name(r.get("Name", ""))
         if not name:
@@ -516,7 +558,7 @@ def apply_names(org, csv_path):
         name = lower.setdefault(name.lower(), name)
         p = people.setdefault(name, {"pos": [], "neg": []})
         bad = {int(x) for x in (r.get("NotThisPerson") or "").split()}
-        good = [fid for fid in groups[int(r["Group"])] if fid not in bad]
+        good = [x for x in map(int, (r.get("Faces") or "").split()) if 0 <= x < total and x not in bad]
         for other in people.values():   # a face belongs to one person: the latest naming wins
             if other is not p:
                 gs = set(good)
