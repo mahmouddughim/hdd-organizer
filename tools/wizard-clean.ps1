@@ -4,17 +4,17 @@
 $ErrorActionPreference = 'Stop'
 
 Write-Host ''
-Write-Host '=== 4-Clean-Empty-Folders: حذف المجلدات الفارغة فقط ===' -ForegroundColor Cyan
+Write-Host '=== 4-Clean-Empty-Folders: delete empty folders only ===' -ForegroundColor Cyan
 Write-Host ''
-$target = (Read-Host 'اكتب حرف القرص أو مسار المجلد').Trim().Trim('"')
+$target = (Read-Host 'Type a drive letter or a folder path').Trim().Trim('"')
 if ($target -match '^[A-Za-z]:?$') { $target = $target.Substring(0, 1).ToUpper() + ':\' }
 if (-not $target -or -not (Test-Path -LiteralPath $target -PathType Container)) {
-    Write-Host "لم أجد هذا المكان: $target" -ForegroundColor Red
+    Write-Host "I can't find this location: $target" -ForegroundColor Red
     exit 1
 }
 $target = (Resolve-Path -LiteralPath $target).Path
 if (Test-Path (Join-Path $target 'Windows\System32')) {
-    Write-Host 'هذا قرص ويندوز. لن ألمسه.' -ForegroundColor Red
+    Write-Host 'This is the Windows drive. I will not touch it.' -ForegroundColor Red
     exit 1
 }
 
@@ -41,7 +41,7 @@ function Find-Empty([string] $dir, $list) {
     return $true
 }
 
-Write-Host 'أبحث عن المجلدات الفارغة تمامًا في أول المسار فقط...'
+Write-Host 'Looking for completely empty folders at the top level only...'
 # Only the folders directly in $target are candidates.
 $topCount = 0
 foreach ($top in [System.IO.Directory]::GetDirectories($target)) {
@@ -56,14 +56,14 @@ foreach ($top in [System.IO.Directory]::GetDirectories($target)) {
 }
 
 if ($empty.Count -eq 0) {
-    Write-Host 'لا توجد مجلدات فارغة. كل شيء نظيف!' -ForegroundColor Green
+    Write-Host 'No empty folders. Everything is clean!' -ForegroundColor Green
     exit 0
 }
-Write-Host "وجدت $topCount مجلدًا في أول المسار فارغًا تمامًا (لا يوجد أي ملف داخله ولا داخل مجلداته)."
-Write-Host 'المجلدات التي فيها ملف واحد على الأقل لن ألمسها أبدًا، ولا المجلدات الفارغة داخلها.'
-$ok = (Read-Host 'اكتب YES لحذف هذه المجلدات الفارغة فقط').Trim()
+Write-Host "Found $topCount completely empty folder(s) at the top level (no file inside them or their subfolders)."
+Write-Host 'Folders holding at least one file are never touched, nor the empty folders inside them.'
+$ok = (Read-Host 'Type YES to delete only these empty folders').Trim()
 if ($ok -cne 'YES') {
-    Write-Host 'ألغيت. لم أحذف شيئًا.' -ForegroundColor Green
+    Write-Host 'Cancelled. Nothing was deleted.' -ForegroundColor Green
     exit 0
 }
 $removed = 0; $failed = 0
@@ -77,4 +77,4 @@ foreach ($d in $empty) {
         [System.IO.Directory]::Delete($d, $false); $removed++   # $false: refuses non-empty
     } catch { $failed++ }
 }
-Write-Host "حذفت $topCount مجلدًا فارغًا (مع $($removed - $topCount) مجلدًا فارغًا داخلها). لم أستطع حذف: $failed" -ForegroundColor Green
+Write-Host "Deleted $topCount empty folder(s) (plus $($removed - $topCount) empty folder(s) inside them). Could not delete: $failed" -ForegroundColor Green

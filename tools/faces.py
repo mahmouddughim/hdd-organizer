@@ -87,7 +87,7 @@ def load_models():
     import cv2
     if not hasattr(_local, "det"):
         if not (os.path.exists(DET) and os.path.exists(REC)):
-            raise SystemExit("نموذج الوجوه غير موجود. شغّل 1-Setup.bat مرة واحدة (يحتاج إنترنت).")
+            raise SystemExit("Face models are missing. Run 1-Setup.bat once (needs internet).")
         _local.det = cv2.FaceDetectorYN.create(DET, "", (320, 320), 0.7, 0.3, 5000)
         _local.rec = cv2.FaceRecognizerSF.create(REC, "")
     return _local.det, _local.rec
@@ -208,7 +208,7 @@ def scan(root, org):
         pass
     load_models()
     db = DB(org)
-    say("أبحث عن الصور...")
+    say("Looking for photos...")
     photos = list(list_photos(root, org))
     seen = {os.path.normcase(p) for p in photos}
     prefix = os.path.normcase(root.rstrip("\\/") + os.sep)
@@ -225,7 +225,7 @@ def scan(root, org):
         if old and old[0] == st.st_size and old[1] == int(st.st_mtime):
             continue
         todo.append((p, st.st_size, int(st.st_mtime)))
-    say(f"الصور: {len(photos)}   فُحصت سابقًا: {len(photos) - len(todo)}   للفحص الآن: {len(todo)}")
+    say(f"Photos: {len(photos)}   already checked: {len(photos) - len(todo)}   to check now: {len(todo)}")
     start, last_save, faces_found, unreadable = time.time(), time.time(), 0, 0
     workers = max(2, min(8, (os.cpu_count() or 4) - 1))
     # One thread reads files in order (an external hard disk is slow when read in many places at
@@ -286,13 +286,13 @@ def scan(root, org):
                     i += 1
                     if i % 500 == 0:
                         rate = i / (time.time() - start)
-                        say(f"... {i}/{len(todo)} صورة، {faces_found} وجهًا  (~{(len(todo) - i) / rate / 60:.0f} دقيقة متبقية)")
+                        say(f"... {i}/{len(todo)} photos, {faces_found} faces  (~{(len(todo) - i) / rate / 60:.0f} min left)")
                 if time.time() - last_save > 120:
                     db.save()
                     last_save = time.time()
     db.save()
     with_faces = sum(1 for p in photos if db.files.get(p) and db.files[p][2])
-    say(f"انتهى الفحص: {with_faces} صورة فيها وجوه، {faces_found} وجهًا جديدًا، {unreadable} صورة لم تُقرأ.")
+    say(f"Search finished: {with_faces} photos with faces, {faces_found} new faces, {unreadable} unreadable photos.")
 
 
 # ---------------------------------------------------------------- grouping
@@ -469,7 +469,7 @@ def page(org, open_it=True):
     named = {f for p in people.values() for f in p["pos"]}
     ids = np.array([i for i in live_faces(db) if int(i) not in named], np.int64)
     ids = ids[np.argsort([-db.face_area[i] for i in ids], kind="stable")] if len(ids) else ids   # big, clear faces seed the groups
-    say(f"أجمّع {len(ids)} وجهًا...")
+    say(f"Grouping {len(ids)} faces...")
     groups = [g for g in group(E, ids) if len(g) >= MIN_GROUP][:MAX_GROUPS] if len(ids) else []
     out = []
     for g in groups:
@@ -490,7 +490,7 @@ def page(org, open_it=True):
     path = os.path.join(db.dir, "names.html")
     with open(path, "w", encoding="utf-8") as f:
         f.write(html_page)
-    say(f"صفحة التسمية: {len(out)} مجموعة ({sum(1 for g in out if g['name'])} منها باقتراح اسم).")
+    say(f"Naming page: {len(out)} groups ({sum(1 for g in out if g['name'])} with a suggested name).")
     if open_it:
         webbrowser.open("file:///" + path.replace("\\", "/"))
 
@@ -525,7 +525,7 @@ def apply_names(org, csv_path):
         p["neg"] = sorted((set(p["neg"]) | bad) - set(p["pos"]))
         added += len(good)
     save_people(org, people)
-    say(f"حُفظت الأسماء: {len(people)} شخصًا، {added} وجهًا جديدًا مسمّى.")
+    say(f"Names saved: {len(people)} people, {added} newly named faces.")
 
 
 # ---------------------------------------------------------------- plan and move
@@ -537,7 +537,7 @@ def make_plan(root, org, group_mode):
     db = DB(org)
     people = load_people(org)
     if not people:
-        raise SystemExit("لا توجد أسماء بعد. سمِّ الأشخاص في الصفحة أولًا.")
+        raise SystemExit("No names yet. Name the people on the page first.")
     who = assign(db, people)
     proot = people_root(org)
     person_dirs = {os.path.normcase(os.path.join(proot, n)) for n in people}
@@ -571,12 +571,12 @@ def make_plan(root, org, group_mode):
         # copies first: they read the original before it moves
         w.writerows([r for r in rows if r[2] == "copy"] + [r for r in rows if r[2] == "move"])
     say("")
-    say("=== ما سيحدث ===")
+    say("=== What will happen ===")
     for n in sorted(counts, key=lambda n: -sum(counts[n])):
         m, c = counts[n]
-        say(f"{n}: {m} صورة تُنقل" + (f" + {c} نسخة من صور جماعية" if c else ""))
-    say(f"صور فيها وجوه لأشخاص غير مسمّين (تبقى مكانها): {others}")
-    say(f"المجموع: {sum(1 for r in rows if r[2] == 'move')} صورة تُنقل إلى {proot}")
+        say(f"{n}: {m} photos to move" + (f" + {c} copies of group photos" if c else ""))
+    say(f"Photos with only unnamed faces (stay where they are): {others}")
+    say(f"Total: {sum(1 for r in rows if r[2] == 'move')} photos move to {proot}")
 
 
 def unique(dest):
@@ -623,8 +623,8 @@ def execute(org):
             except (OSError, UnicodeEncodeError):
                 failed += 1
     db.save()
-    say(f"نُقلت {moved} صورة، ونُسخت {copied}، وتعذّر {failed}.")
-    say(f"سجل التراجع: {log_path}")
+    say(f"Moved {moved} photos, copied {copied}, failed {failed}.")
+    say(f"Undo log: {log_path}")
 
 
 def main():
