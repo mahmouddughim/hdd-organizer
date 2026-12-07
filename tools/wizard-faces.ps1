@@ -67,8 +67,14 @@ Write-Host '  1) Only to the folder of the person with the biggest face (no dupl
 Write-Host '  2) Original to the biggest face, plus a copy in every other person''s folder (uses more space)'
 $mode = if ((Read-Host 'Type 1 or 2 (Enter means 1)').Trim() -eq '2') { 'copy' } else { 'main' }
 Write-Host ''
+Write-Host 'Also set aside the people you did NOT name, in Images\People\_Unknown (one folder per person)?'
+Write-Host 'Photos without a face are not touched.'
+$unknown = (Read-Host 'Type Y for yes or N for no').Trim().ToUpper() -eq 'Y'
+Write-Host ''
 Write-Host '[3/4] Preparing the plan... (nothing is moved)' -ForegroundColor Yellow
-& $VPy -W ignore $facesPy --plan --root $target --dest $organized --group $mode
+$planArgs = @('--plan', '--root', $target, '--dest', $organized, '--group', $mode)
+if ($unknown) { $planArgs += '--unknown' }
+& $VPy -W ignore $facesPy @planArgs
 if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the plan.' }
 
 # 4) Confirm and move.

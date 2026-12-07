@@ -56,6 +56,8 @@ MIN_GROUP = 4       # smaller groups are not shown on the page
 SHOW = 48           # faces shown per group at first
 MORE = 300          # faces added by each "show more"
 BATCH = 50          # groups added by each "more groups"
+UNKNOWN = "_Unknown"   # Images\People\_Unknown: people you did not name, one folder each
+TIERS = ((20, "20-plus"), (4, "4-to-19"), (2, "2-to-3"))   # by photos in the folder; the rest go to "single"
 
 
 def say(msg):
@@ -575,7 +577,45 @@ def people_root(org):
     return os.path.join(org, "Images", "People")
 
 
-def make_plan(root, org, group_mode):
+def under(path, folder):
+    return os.path.normcase(path).startswith(os.path.normcase(folder.rstrip("\\/") + os.sep))
+
+
+def next_unknown(unknown):
+    """Numbering continues after earlier runs, so two different people never share a folder."""
+    top = 0
+    for tier in [t for _, t in TIERS]:
+        d = os.path.join(unknown, tier)
+        for n in os.listdir(d) if os.path.isdir(d) else []:
+            if n.startswith("Person-") and n[7:].isdigit():
+                top = max(top, int(n[7:]))
+    return top + 1
+
+
+def unknown_rows(db, photos, unknown):
+    """photos: {path: [face ids]} with nobody named. Each goes to the folder of its biggest face's group."""
+    main = {p: max(fids, key=lambda i: db.face_area[i]) for p, fids in photos.items()}
+    ids = np.array(sorted(main.values(), key=lambda i: -db.face_area[i]), np.int64)
+    if not len(ids):
+        return [], {}
+    path_of = {fid: p for p, fid in main.items()}
+    rows, stats, number = [], {}, next_unknown(unknown)
+    for g in group(db.matrix(), ids):
+        tier = next((t for least, t in TIERS if len(g) >= least), "single")
+        folder = os.path.join(unknown, tier)
+        if tier != "single":
+            folder = os.path.join(folder, f"Person-{number:04d}")
+            number += 1
+        for fid in g:
+            p = path_of[fid]
+            rows.append((p, os.path.join(folder, os.path.basename(p)), "move"))
+        st = stats.setdefault(tier, [0, 0])
+        st[0] += 1
+        st[1] += len(g)
+    return rows, stats
+
+
+def make_plan(root, org, group_mode, sort_unknown=False):
     db = DB(org)
     people = load_people(org)
     if not people:
@@ -585,6 +625,11 @@ def make_plan(root, org, group_mode):
     person_dirs = {os.path.normcase(os.path.join(proot, n)) for n in people}
     prefix = os.path.normcase(root.rstrip("\\/") + os.sep)
     rows, counts, others = [], {}, 0
+    unknown = os.path.join(proot, UNKNOWN)
+    # When the searched folder holds Images\People, only unnamed photos from there are set aside:
+    # a face on an ID scan in Documents or in a screenshot stays where it is.
+    unknown_from = proot if under(proot, root) else root
+    strangers = {}
     for path, (_, _, fids) in db.files.items():
         if not fids or not os.path.normcase(path).startswith(prefix) or not os.path.exists(path):
             continue
@@ -596,7 +641,10 @@ def make_plan(root, org, group_mode):
             if n:
                 found[n] = max(found.get(n, 0), db.face_area[fid])
         if not found:
-            others += 1
+            if sort_unknown and under(path, unknown_from) and not under(path, unknown):
+                strangers[path] = fids
+            elif not under(path, unknown):
+                others += 1
             continue
         order = sorted(found, key=found.get, reverse=True)
         name = os.path.basename(path)
@@ -606,6 +654,8 @@ def make_plan(root, org, group_mode):
             for n in order[1:]:
                 rows.append((path, os.path.join(proot, n, name), "copy"))
                 counts.setdefault(n, [0, 0])[1] += 1
+    extra, stats = unknown_rows(db, strangers, unknown)
+    rows += extra
     out = os.path.join(db.dir, "move-plan.csv")
     with open(out, "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
@@ -617,7 +667,14 @@ def make_plan(root, org, group_mode):
     for n in sorted(counts, key=lambda n: -sum(counts[n])):
         m, c = counts[n]
         say(f"{n}: {m} photos to move" + (f" + {c} copies of group photos" if c else ""))
-    say(f"Photos with only unnamed faces (stay where they are): {others}")
+    if sort_unknown:
+        say(f"People you did not name, moved to {unknown}:")
+        for tier in [t for _, t in TIERS] + ["single"]:
+            if tier in stats:
+                folders, n = stats[tier]
+                what = "photos in one shared folder" if tier == "single" else f"photos in {folders} folders"
+                say(f"  {tier}: {n} {what}")
+    say(f"Photos with only unnamed faces that stay where they are: {others}")
     say(f"Total: {sum(1 for r in rows if r[2] == 'move')} photos move to {proot}")
 
 
@@ -679,6 +736,8 @@ def main():
     ap.add_argument("--plan", action="store_true")
     ap.add_argument("--group", choices=["main", "copy"], default="main",
                     help="photo with several named people: only to the biggest face's person, or a copy to each")
+    ap.add_argument("--unknown", action="store_true",
+                    help="also move people you did not name to Images\\People\\_Unknown, one folder each")
     ap.add_argument("--execute", action="store_true")
     ap.add_argument("--root", help="folder whose photos to search")
     ap.add_argument("--dest", help="the Organized folder (default: <root>\\Organized)")
@@ -696,7 +755,7 @@ def main():
     if args.names:
         apply_names(org, args.names)
     if args.plan:
-        make_plan(root, org, args.group)
+        make_plan(root, org, args.group, args.unknown)
     if args.execute:
         execute(org)
 
